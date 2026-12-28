@@ -26,11 +26,11 @@ export function fakeSheet() {
     }
   }
   const tabs: Record<string, Sheet> = {}, props: Record<string, string> = {}
-  const file = { getId: () => 'id', getSheetByName: (n: string) => tabs[n] ?? null, insertSheet: (n: string) => (tabs[n] = new Sheet()) }
+  const file = { getSheetByName: (n: string) => tabs[n] ?? null, insertSheet: (n: string) => (tabs[n] = new Sheet()) }
   const output = (text: string) => ({ text, setMimeType() { return this } })
   const g = vm.createContext({
     console: { log() {} },
-    SpreadsheetApp: { getActiveSpreadsheet: () => file, openById: () => file, flush() {} },
+    SpreadsheetApp: { getActiveSpreadsheet: () => file, flush() {} },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null, setProperty: (k: string, v: string) => { props[k] = v } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Utilities: { getUuid: () => 'test-key' },

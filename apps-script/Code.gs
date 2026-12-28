@@ -3,6 +3,9 @@
  *
  * Setup: run `setup` once, then Deploy > New deployment > Web app,
  * "Execute as: Me", "Who has access: Anyone". See the README.
+ *
+ * The next line limits the script to this one spreadsheet.
+ * @OnlyCurrentDoc
  */
 
 const ENTRY_COLUMNS = ['id', 'time', 'day', 'tracker', 'preset', 'amount', 'unit', 'updated'];
@@ -14,7 +17,6 @@ function setup() {
   tab_('Settings', SETTING_COLUMNS, 'A:C');
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('KEY')) props.setProperty('KEY', Utilities.getUuid());
-  props.setProperty('SHEET', SpreadsheetApp.getActiveSpreadsheet().getId());
   showKey();
 }
 
@@ -108,8 +110,7 @@ function read_(sheet, columns) {
 }
 
 function tab_(name, columns, textColumns) {
-  const id = PropertiesService.getScriptProperties().getProperty('SHEET');
-  const file = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  const file = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = file.getSheetByName(name);
   if (!sheet) {
     sheet = file.insertSheet(name);
