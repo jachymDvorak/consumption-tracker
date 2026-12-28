@@ -18,6 +18,7 @@ type Field = { unit: string; value: string; fresh: boolean }
 type Sheet =
   | { kind: 'log'; k: Key; ago: number; pad: Field[] | null; at: number }
   | { kind: 'edit'; k: Key; entry: Entry; pad: Field[]; at: number; typed: boolean; day: string; time: string }
+  | { kind: 'total'; k: Key; pad: Field[]; at: number }
   | { kind: 'connection'; url: string; key: string; message: string; busy: boolean }
 
 let trackers: Trackers = applySettings([])
@@ -31,6 +32,8 @@ let year = yearOf(today())
 let shownDays = 14
 let last: Entry | null = null
 let removed: Entry | null = null
+/** The last rewrite of today's amount: the entries it replaced and the one it made. */
+let rewrite: { k: Key; gone: Entry[]; made: Entry | null } | null = null
 let sheet: Sheet | null = null
 let opener: Element | null = null
 let drawnDay = today()
@@ -47,25 +50,56 @@ const sync = new Sync({
 
 // ---------- Changing entries ----------
 
+let saving: Promise<unknown> = Promise.resolve()
+
 /** Shows the change at once, then writes it to the phone, then to the sheet. */
-function save(e: Entry) {
-  e.updated = Math.max(Date.now(), e.updated + 1)
-  e.dirty = true
-  entries.set(e.id, e)
+function save(...changed: Entry[]) {
+  for (const e of changed) {
+    e.updated = Math.max(Date.now(), e.updated + 1)
+    e.dirty = true
+    entries.set(e.id, e)
+  }
   refresh()
-  writeEntries([e]).then(() => sync.push(), (err) => alert(`Not saved on this phone: ${err}`))
+  saving = writeEntries(changed)
+  saving.then(() => sync.push(), (err) => alert(`Not saved on this phone: ${err}`))
+}
+
+function create(k: Key, preset: string, value: number, ago = 0): Entry {
+  const ts = Date.now() - ago * DAY
+  return { id: crypto.randomUUID(), ts, day: dayOf(ts), tracker: k, preset, amount: value, updated: 0, dirty: true, deleted: false }
 }
 
 function log(k: Key, preset: string, value: number, ago = 0) {
-  const ts = Date.now() - ago * DAY
-  last = { id: crypto.randomUUID(), ts, day: dayOf(ts), tracker: k, preset, amount: value, updated: 0, dirty: true, deleted: false }
-  removed = null
+  last = create(k, preset, value, ago)
+  removed = rewrite = null
   save(last)
+}
+
+const todays = (k: Key) => [...entries.values()].filter((e) => e.tracker === k && !e.deleted && e.day === today()).sort((a, b) => b.ts - a.ts)
+
+/** Makes today's amount exactly `value`, as one entry. Zero just clears the day. */
+function setToday(k: Key, value: number) {
+  const gone = todays(k), made = value > 0 ? create(k, '', value) : null
+  if (!gone.length && !made) return
+  gone.forEach((e) => { e.deleted = true })
+  rewrite = { k, gone, made }
+  removed = last = null
+  save(...gone, ...(made ? [made] : []))
+}
+
+function undoRewrite() {
+  const { gone, made } = rewrite!
+  gone.forEach((e) => { e.deleted = false })
+  if (made) made.deleted = true
+  rewrite = null
+  last = gone[0] ?? null
+  save(...gone, ...(made ? [made] : []))
 }
 
 function remove(e: Entry) {
   e.deleted = true
   removed = e
+  rewrite = null
   save(e)
 }
 
@@ -77,7 +111,7 @@ function buildHome() {
   $('bands').innerHTML = KEYS.map((k) => {
     const t = trackers[k]
     return `<section class="band ${k}" id="b-${k}"><button class="info" data-a="detail" data-k="${k}"></button>${
-      t.pad ? '' : `<button class="more" data-a="more" data-k="${k}" aria-label="${t.name}: other amounts">${icon('dots')}</button>`
+      `<div class="tools"><button class="more" data-a="change" data-k="${k}" aria-label="${t.name}: change today's amount">${icon('pencil')}</button>${t.pad ? '' : `<button class="more" data-a="more" data-k="${k}" aria-label="${t.name}: other amounts">${icon('dots')}</button>`}</div>`
     }<button class="add" data-a="add" data-k="${k}"><svg viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="${R}"/><circle class="p" cx="38" cy="38" r="${R}" stroke-dasharray="${RING}"/></svg><span></span></button></section>`
   }).join('')
 }
@@ -106,10 +140,12 @@ function drawHome() {
 function drawBar() {
   nav.innerHTML = (['home', 'graphs'] as const).map((v) => `<button data-a="tab" data-v="${v}" aria-label="${v === 'home' ? 'Home' : 'Graphs'}"${v === tab ? ' aria-current="page"' : ''}>${icon(v)}</button>`).join('')
   const e = removed ?? last
-  $('lastT').innerHTML = e
+  $('lastT').innerHTML = rewrite
+    ? `<small>Today changed to</small>${esc(`${amount(rewrite.k, rewrite.made?.amount ?? 0)} ${rewrite.k === 'nicotine' ? '' : trackers[rewrite.k].name.toLowerCase()}`)}`
+    : e
     ? `<small>${removed ? 'Removed' : `Added ${e.day === today() ? hm(e.ts) : nameDay(e.day).toLowerCase()}`}</small>${esc(entryName(e, trackers))}`
     : 'Nothing logged yet'
-  $('undo').hidden = !e
+  $('undo').hidden = !e && !rewrite
   $('undo').textContent = removed ? 'Restore' : 'Undo'
   const state = sync.state(), n = sync.waiting(), el = $('sync')
   el.className = state
@@ -153,6 +189,9 @@ function freeCard(k: Key) {
   return `<section class="chart free ${k}"><div class="hd"><b>${trackers[k].name}-free</b><span>${range === 'year' ? year : `last ${range} days`}</span></div><div class="n"><div><b>${f.days} <small>of ${f.allDays}</small></b>days</div><div><b>${f.weeks} <small>of ${f.allWeeks}</small></b>full weeks</div><div><b>${f.streak}</b>in a row now</div></div>${calendar(k, stats, trackers, range, span, thisYear, f.none)}<p>Coloured days had none. Weeks run Monday to Sunday.</p></section>`
 }
 
+const rowHtml = (e: Entry) =>
+  `<button class="row" data-a="edit" data-id="${esc(e.id)}"><span>${hm(e.ts)}</span><span>${esc(e.preset || 'Custom amount')}</span><span>${e.tracker === 'water' && e.preset ? '' : amount(e.tracker, e.amount)}</span></button>`
+
 function drawDetail() {
   const k = current, t = trackers[k], v = stats.sum(k, today()), mean = stats.average7(k), byDay = new Map<number, Entry[]>()
   for (const e of [...entries.values()].filter((x) => x.tracker === k && !x.deleted).sort((a, b) => b.ts - a.ts)) {
@@ -160,14 +199,14 @@ function drawDetail() {
     byDay.get(e.day)!.push(e)
   }
   const days = [...byDay.keys()].sort((a, b) => b - a), limit = limitText(k, t).replace(' a week', '').replaceAll(' ', '\u00a0')
-  const list = days.slice(0, shownDays).map((d) => `<div class="day"><span>${nameDay(d)}</span><span>${val(k, stats.sum(k, d))} ${unit(k, stats.sum(k, d), trackers)}</span></div><div class="list">${byDay.get(d)!.map((e) => `<button class="row" data-a="edit" data-id="${esc(e.id)}"><span>${hm(e.ts)}</span><span>${esc(e.preset || 'Custom amount')}</span><span>${k === 'water' && e.preset ? '' : amount(k, e.amount)}</span></button>`).join('')}</div>`).join('')
+  const list = days.slice(0, shownDays).map((d) => `<div class="day"><span>${nameDay(d)}</span><span>${val(k, stats.sum(k, d))} ${unit(k, stats.sum(k, d), trackers)}</span></div><div class="list">${byDay.get(d)!.map((e) => rowHtml(e)).join('')}</div>`).join('')
   $('detail').innerHTML = `<header><button class="round" data-a="back" aria-label="Back">${icon('back')}</button><h1>${t.name}</h1><button class="round" data-a="more" data-k="${k}" aria-label="Add">${icon('plus')}</button></header>
 <div class="stats"><div><b>${val(k, v)}</b>${unit(k, v, trackers)} today${t.judge === 'today' ? `, ${limit}` : ''}</div><div><b>${mean === null ? '–' : n1(mean)}</b>7-day average${t.judge === 'average' ? `, ${limit}` : ''}</div>${t.judge === 'week' ? `<div><b>${n1(stats.week(k))}</b>in 7 days, ${limit}</div>` : ''}</div>
 <div class="pad16">${rangePicker()}${chartCard(k, false)}${t.free ? freeCard(k) : ''}${list || '<p class="empty">Nothing logged yet</p>'}${days.length > shownDays ? '<button class="txt older" data-a="older">Show older</button>' : ''}</div>`
 }
 
 function refresh() {
-  if (!removed) last ??= [...entries.values()].filter((e) => !e.deleted).sort((a, b) => b.updated - a.updated)[0] ?? null
+  if (!removed && !rewrite) last ??= [...entries.values()].filter((e) => !e.deleted).sort((a, b) => b.updated - a.updated)[0] ?? null
   drawnDay = today()
   stats = new Stats(entries.values(), trackers)
   drawHome()
@@ -200,6 +239,7 @@ function closeSheet() {
   sheet = null
   $('scrim').hidden = sheetEl.hidden = true
   $('main').inert = false
+  setTimeout(reload)
   if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
 }
 
@@ -207,18 +247,21 @@ const newPad = (k: Key): Field[] => k === 'alcohol'
   ? [{ unit: 'ml', value: '40', fresh: true }, { unit: '%', value: '40', fresh: true }]
   : [{ unit: trackers[k].typed, value: '', fresh: true }]
 
+/** Today's amount is typed in the unit on the card, except water, which is easier in ml. */
+const totalUnit = (k: Key) => (k === 'water' ? { unit: 'ml', per: 1 } : { unit: trackers[k].shown, per: trackers[k].per })
+
 /** What the pad holds, in the stored unit. */
-function padAmount(k: Key, pad: Field[]) {
+function padAmount(k: Key, pad: Field[], per = trackers[k].typedPer) {
   const n = pad.map((f) => parseFloat(f.value) || 0)
-  return pad.length > 1 ? alcohol(n[0], n[1]) : Math.round(n[0] * trackers[k].typedPer * 100) / 100
+  return pad.length > 1 ? alcohol(n[0], n[1]) : Math.round(n[0] * per * 100) / 100
 }
 
 function padHtml(s: Extract<Sheet, { k: Key }>) {
-  const pad = s.pad!, a = padAmount(s.k, pad), edit = s.kind === 'edit'
+  const pad = s.pad!, total = s.kind === 'total', a = padAmount(s.k, pad, total ? totalUnit(s.k).per : undefined), edit = s.kind === 'edit'
   const fields = pad.map((f, i) => `<button class="fld" data-a="field" data-i="${i}" aria-pressed="${i === s.at}"><span class="${f.value ? '' : 'e'}">${f.value || 0}</span> <small>${f.unit}</small></button>`).join('')
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map((x) => `<button data-a="key" data-v="${x}"${x === '⌫' ? ' aria-label="Delete digit"' : ''}>${x}</button>`).join('')
   const when = s.kind === 'edit' ? `<div class="dt"><label>Day<input type="date" id="edit-day" value="${s.day}" max="${isoDay(today())}"></label><label>Time<input type="time" id="edit-time" value="${s.time}"></label></div>` : ''
-  return `<div class="flds${pad.length > 1 ? ' two' : ''}">${fields}</div><div class="keys">${keys}</div>${when}<button class="go" data-a="save"${a > 0 ? '' : ' disabled'}>${edit ? 'Save' : 'Add'}${pad.length > 1 && a ? ` ${amount(s.k, a)}` : ''}</button>${edit ? '<button class="del" data-a="delete">Delete entry</button>' : ''}`
+  return `<div class="flds${pad.length > 1 ? ' two' : ''}">${fields}</div><div class="keys">${keys}</div>${when}<button class="go" data-a="save"${a > 0 || (total && pad[0].value) ? '' : ' disabled'}>${edit || total ? 'Save' : 'Add'}${pad.length > 1 && a ? ` ${amount(s.k, a)}` : ''}</button>${edit ? '<button class="del" data-a="delete">Delete entry</button>' : ''}`
 }
 
 const top = (title: string) => `<div class="top"><h2>${esc(title)}</h2><button class="round" data-a="close" aria-label="Close">${icon('close')}</button></div>`
@@ -238,6 +281,13 @@ ${s.message ? `<p class="bad" role="alert">${esc(s.message)}</p>` : ''}
     return
   }
   const { k } = s, t = trackers[k]
+  if (s.kind === 'total') {
+    sheetEl.className = k
+    sheetEl.setAttribute('aria-label', `Change ${t.name.toLowerCase()} today`)
+    const list = todays(k)
+    sheetEl.innerHTML = `${top(`${t.name} today`)}<p class="sub">Type the right amount for the whole day. 0 clears it.</p>${padHtml(s)}${list.length ? `<p class="sub">Or fix one entry</p><div class="list">${list.map((e) => rowHtml(e)).join('')}</div>` : ''}`
+    return
+  }
   sheetEl.className = k
   const title = s.kind === 'edit' ? `Edit ${s.entry.preset || t.name.toLowerCase()}` : t.name
   sheetEl.setAttribute('aria-label', title)
@@ -295,10 +345,15 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
     else log(k, p.name, p.amount)
   },
   more(d) { const k = d.k as Key; openSheet({ kind: 'log', k, ago: 0, pad: trackers[k].pad ? newPad(k) : null, at: 0 }) },
+  change(d) {
+    const k = d.k as Key, { unit, per } = totalUnit(k), sum = todays(k).reduce((n, e) => n + e.amount, 0)
+    openSheet({ kind: 'total', k, at: 0, pad: [{ unit, value: n1(sum / per), fresh: true }] })
+  },
   range(d) { range = d.v === 'year' ? 'year' : (Number(d.v) as Range); year = yearOf(today()); refresh() },
   year(d) { year += Number(d.v); refresh() },
   undo() {
-    if (removed) { const e = removed; removed = null; e.deleted = false; last = e; save(e) }
+    if (rewrite) undoRewrite()
+    else if (removed) { const e = removed; removed = null; e.deleted = false; last = e; save(e) }
     else if (last) remove(last)
   },
   close: closeSheet,
@@ -314,7 +369,14 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
   key(d) { press(d.v!) },
   save() {
     if (!sheet || sheet.kind === 'connection' || !sheet.pad) return
-    const s = sheet, a = padAmount(s.k, sheet.pad)
+    const s = sheet, a = padAmount(s.k, sheet.pad, s.kind === 'total' ? totalUnit(s.k).per : undefined)
+    if (s.kind === 'total') {
+      if (!s.pad[0].value) return
+      const { per } = totalUnit(s.k), before = todays(s.k).reduce((n, e) => n + e.amount, 0)
+      closeSheet()
+      if (n1(a / per) !== n1(before / per)) setToday(s.k, a)
+      return
+    }
     if (!(a > 0)) return
     closeSheet()
     if (s.kind === 'log') return log(s.k, '', a, s.ago)
@@ -373,7 +435,12 @@ const wake = () => {
   if (document.visibilityState !== 'visible') return
   if (today() !== drawnDay) refresh()
   void sync.push()
+  void navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {})
 }
+// A new version takes over by itself, but never while something is being typed.
+let outdated = false
+if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { outdated = true; reload() })
+const reload = () => { if (outdated && !sheet) { outdated = false; void saving.finally(() => location.reload()) } }
 document.addEventListener('visibilitychange', wake)
 window.addEventListener('online', wake)
 setInterval(() => { if (today() !== drawnDay) refresh(); if (sync.waiting()) wake() }, 30_000)

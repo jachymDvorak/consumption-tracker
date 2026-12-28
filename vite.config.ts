@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
+      workbox: { skipWaiting: true, clientsClaim: true },
       injectRegister: 'script-defer',
       includeAssets: ['apple-touch-icon.png', 'icon.svg'],
       manifest: {

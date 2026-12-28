@@ -38,6 +38,12 @@ Do this once for real data, and once more with a second sheet for testing. Each 
 After changing `Code.gs`, use **Deploy > Manage deployments > Edit > New version**. That keeps
 the address.
 
+## Fix a mistake
+
+**Undo** at the bottom reverses the last change. The pencil on a card rewrites today's amount
+(it replaces today's entries with one) or opens a single entry. Older entries are in the
+tracker's own page.
+
 ## Keys
 
 This repository is public. **Never commit the key or the script address.** They belong only in

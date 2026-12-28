@@ -8,6 +8,7 @@ const paths = {
   alcohol: '<path d="M6 8h10v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2zM16 10.5h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2M6 8a2.5 2.5 0 0 1 2-4 3.5 3.5 0 0 1 6 0 2.5 2.5 0 0 1 2 4M9.5 12v4M12.5 12v4"/>',
   nicotine: '<rect x="3.5" y="7.5" width="17" height="9" rx="4.5"/><path d="M8 12h.01M12 12h.01M16 12h.01"/>',
   dots: '<path stroke-width="2.6" d="M6 12h.01M12 12h.01M18 12h.01"/>',
+  pencil: '<path d="M5 19l.9-3.8L16.2 4.9a1.6 1.6 0 0 1 2.3 0l.6.6a1.6 1.6 0 0 1 0 2.3L8.8 18.1z"/>',
   close: '<path d="M7 7l10 10M17 7L7 17"/>',
   back: '<path d="M14.5 6l-6 6 6 6"/>',
   next: '<path d="M9.5 6l6 6-6 6"/>',
