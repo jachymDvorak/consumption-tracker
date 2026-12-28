@@ -1,0 +1,395 @@
+import './style.css'
+import { KEYS, alcohol, type Key } from './trackers'
+import { applySettings, type SettingRow, type Trackers } from './settings'
+import { Stats, isKey, type Range } from './stats'
+import { getValue, loadEntries, setValue, writeEntries, type Entry } from './store'
+import { Sync, type Connection } from './sync'
+import { DAY, dayOf, fmtDay, hm, isoDay, nameDay, parseDay, toTs, today, yearOf } from './day'
+import { amount, entryName, esc, limitText, n1, unit, val } from './format'
+import { calendar, chart, hit, points } from './charts'
+import { icon } from './icons'
+
+const $ = (id: string) => document.getElementById(id)!
+const nav = $('nav'), sheetEl = $('sheet')
+
+// ---------- State ----------
+
+type Field = { unit: string; value: string; fresh: boolean }
+type Sheet =
+  | { kind: 'log'; k: Key; ago: number; pad: Field[] | null; at: number }
+  | { kind: 'edit'; k: Key; entry: Entry; pad: Field[]; at: number; typed: boolean; day: string; time: string }
+  | { kind: 'connection'; url: string; key: string; message: string; busy: boolean }
+
+let trackers: Trackers = applySettings([])
+const entries = new Map<string, Entry>()
+let stats = new Stats([], trackers)
+let view: 'home' | 'graphs' | 'detail' = 'home'
+let tab: 'home' | 'graphs' = 'home'
+let current: Key = 'water'
+let range: Range = 7
+let year = yearOf(today())
+let shownDays = 14
+let last: Entry | null = null
+let removed: Entry | null = null
+let sheet: Sheet | null = null
+let opener: Element | null = null
+let drawnDay = today()
+
+const sync = new Sync({
+  entries,
+  save: writeEntries,
+  settings(rows: SettingRow[]) {
+    trackers = applySettings(rows)
+    void setValue('settings', rows)
+  },
+  changed: () => refresh(),
+})
+
+// ---------- Changing entries ----------
+
+/** Shows the change at once, then writes it to the phone, then to the sheet. */
+function save(e: Entry) {
+  e.updated = Math.max(Date.now(), e.updated + 1)
+  e.dirty = true
+  entries.set(e.id, e)
+  refresh()
+  writeEntries([e]).then(() => sync.push(), (err) => alert(`Not saved on this phone: ${err}`))
+}
+
+function log(k: Key, preset: string, value: number, ago = 0) {
+  const ts = Date.now() - ago * DAY
+  last = { id: crypto.randomUUID(), ts, day: dayOf(ts), tracker: k, preset, amount: value, updated: 0, dirty: true, deleted: false }
+  removed = null
+  save(last)
+}
+
+function remove(e: Entry) {
+  e.deleted = true
+  removed = e
+  save(e)
+}
+
+// ---------- Home ----------
+
+const R = 35.5, RING = 2 * Math.PI * R
+
+function buildHome() {
+  $('bands').innerHTML = KEYS.map((k) => {
+    const t = trackers[k]
+    return `<section class="band ${k}" id="b-${k}"><button class="info" data-a="detail" data-k="${k}"></button>${
+      t.pad ? '' : `<button class="more" data-a="more" data-k="${k}" aria-label="${t.name}: other amounts">${icon('dots')}</button>`
+    }<button class="add" data-a="add" data-k="${k}"><svg viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="${R}"/><circle class="p" cx="38" cy="38" r="${R}" stroke-dasharray="${RING}"/></svg><span></span></button></section>`
+  }).join('')
+}
+
+function drawHome() {
+  $('date').textContent = fmtDay(today(), { weekday: 'long', day: 'numeric', month: 'short' })
+  for (const k of KEYS) {
+    const t = trackers[k], card = $(`b-${k}`), v = stats.sum(k, today()), judged = stats.judged(k), over = stats.over(k)
+    const part = over ? 1 : Math.min(1, judged / t.limit), ring = card.querySelector<SVGCircleElement>('.p')!
+    card.classList.toggle('over', over)
+    ring.style.strokeDashoffset = String(RING * (1 - part))
+    ring.style.opacity = part ? '1' : '0'
+    const add = card.querySelector<HTMLElement>('.add')!
+    add.setAttribute('aria-label', `Add ${t.button.join(' ')} to ${t.name}`)
+    add.querySelector('span')!.innerHTML = `${esc(t.button[0])}<small>${esc(t.button[1])}</small>`
+    const mean = stats.average7(k), meanText = mean === null ? '–' : n1(mean)
+    const line = t.judge === 'week' ? `${n1(judged)} / ${n1(t.limit)} in 7 days`
+      : t.judge === 'average' ? `7-day average ${meanText} / ${n1(t.limit)} g`
+      : `7-day average ${meanText}${k === 'water' && mean !== null ? ' l' : ''}`
+    const badge = over ? '<em>Over limit</em>' : k === 'water' && judged >= t.limit ? '<em class="good">Goal met</em>' : ''
+    const of = t.judge === 'today' ? `/ ${n1(t.limit)} ${t.shown}` : unit(k, v, trackers)
+    card.querySelector('.info')!.innerHTML = `<b>${icon(k)}${t.name}${badge}</b><strong>${val(k, v)} <small>${of} today</small></strong><span class="${stats.exceeds(k, judged) && t.judge !== 'today' ? 'over' : ''}">${line}</span>`
+  }
+}
+
+function drawBar() {
+  nav.innerHTML = (['home', 'graphs'] as const).map((v) => `<button data-a="tab" data-v="${v}" aria-label="${v === 'home' ? 'Home' : 'Graphs'}"${v === tab ? ' aria-current="page"' : ''}>${icon(v)}</button>`).join('')
+  const e = removed ?? last
+  $('lastT').innerHTML = e
+    ? `<small>${removed ? 'Removed' : `Added ${e.day === today() ? hm(e.ts) : nameDay(e.day).toLowerCase()}`}</small>${esc(entryName(e, trackers))}`
+    : 'Nothing logged yet'
+  $('undo').hidden = !e
+  $('undo').textContent = removed ? 'Restore' : 'Undo'
+  const state = sync.state(), n = sync.waiting(), el = $('sync')
+  el.className = state
+  el.textContent = state === 'off' ? 'Not connected' : state === 'synced' ? 'Synced' : state === 'error' && !n ? 'Check sheet' : `${n} waiting`
+}
+
+// ---------- Graphs and one tracker ----------
+
+const RANGES: [Range, string][] = [[7, '7 days'], [30, '30 days'], [90, '90 days'], ['year', 'Year']]
+
+function rangePicker() {
+  const buttons = RANGES.map(([v, l]) => `<button data-a="range" data-v="${v}" aria-pressed="${v === range}">${l}</button>`).join('')
+  const years = range !== 'year' ? '' : `<div class="yr"><button class="round" data-a="year" data-v="-1" aria-label="Previous year"${year <= yearOf(stats.first) ? ' disabled' : ''}>${icon('back')}</button>${year}<button class="round" data-a="year" data-v="1" aria-label="Next year"${year >= yearOf(today()) ? ' disabled' : ''}>${icon('next')}</button></div>`
+  return `<div class="seg">${buttons}</div>${years}<div class="key"><span><i class="k-bar"></i>${range === 'year' ? 'Daily average per month' : 'Per day'}</span>${range === 30 || range === 90 ? '<span><i class="k-line"></i>7-day average</span>' : ''}<span><i class="k-limit"></i>Limit</span></div>`
+}
+
+function summary(k: Key) {
+  const mean = stats.average(k, ...stats.span(range, year))
+  return mean === null ? 'no finished days yet' : `average ${n1(mean)} ${trackers[k].shown} a day`
+}
+
+const chartCard = (k: Key, link: boolean) =>
+  `<section class="chart ${k}">${link ? `<button class="hd" data-a="detail" data-k="${k}"><b>${icon(k)}${trackers[k].name}</b>` : '<div class="hd"><b>History</b>'}<span>${summary(k)}</span>${link ? '</button>' : '</div>'}<svg data-chart="${k}" role="img" aria-label="${trackers[k].name} over time, ${limitText(k, trackers[k])}"></svg></section>`
+
+function drawCharts() {
+  document.querySelectorAll<SVGSVGElement>('.view:not([hidden]) svg[data-chart]').forEach((svg) => drawChart(svg))
+}
+function drawChart(svg: SVGSVGElement, active = -1) {
+  const k = svg.dataset.chart as Key
+  if (svg.clientWidth) svg.innerHTML = chart(k, points(k, stats, range, year), stats, trackers, range, svg.clientWidth, active)
+}
+
+function drawGraphs() {
+  $('graphs').innerHTML = `<header><h1>Graphs</h1></header><div class="pad16">${rangePicker()}${KEYS.map((k) => chartCard(k, true)).join('')}</div>`
+}
+
+function freeCard(k: Key) {
+  const span = stats.span(range, year), f = stats.free(k, span)
+  if (!f.allDays) return ''
+  const thisYear = range !== 'year' || year === yearOf(today())
+  return `<section class="chart free ${k}"><div class="hd"><b>${trackers[k].name}-free</b><span>${range === 'year' ? year : `last ${range} days`}</span></div><div class="n"><div><b>${f.days} <small>of ${f.allDays}</small></b>days</div><div><b>${f.weeks} <small>of ${f.allWeeks}</small></b>full weeks</div><div><b>${f.streak}</b>in a row now</div></div>${calendar(k, stats, trackers, range, span, thisYear, f.none)}<p>Coloured days had none. Weeks run Monday to Sunday.</p></section>`
+}
+
+function drawDetail() {
+  const k = current, t = trackers[k], v = stats.sum(k, today()), mean = stats.average7(k), byDay = new Map<number, Entry[]>()
+  for (const e of [...entries.values()].filter((x) => x.tracker === k && !x.deleted).sort((a, b) => b.ts - a.ts)) {
+    if (!byDay.has(e.day)) byDay.set(e.day, [])
+    byDay.get(e.day)!.push(e)
+  }
+  const days = [...byDay.keys()].sort((a, b) => b - a), limit = limitText(k, t).replace(' a week', '').replaceAll(' ', '\u00a0')
+  const list = days.slice(0, shownDays).map((d) => `<div class="day"><span>${nameDay(d)}</span><span>${val(k, stats.sum(k, d))} ${unit(k, stats.sum(k, d), trackers)}</span></div><div class="list">${byDay.get(d)!.map((e) => `<button class="row" data-a="edit" data-id="${esc(e.id)}"><span>${hm(e.ts)}</span><span>${esc(e.preset || 'Custom amount')}</span><span>${k === 'water' && e.preset ? '' : amount(k, e.amount)}</span></button>`).join('')}</div>`).join('')
+  $('detail').innerHTML = `<header><button class="round" data-a="back" aria-label="Back">${icon('back')}</button><h1>${t.name}</h1><button class="round" data-a="more" data-k="${k}" aria-label="Add">${icon('plus')}</button></header>
+<div class="stats"><div><b>${val(k, v)}</b>${unit(k, v, trackers)} today${t.judge === 'today' ? `, ${limit}` : ''}</div><div><b>${mean === null ? '–' : n1(mean)}</b>7-day average${t.judge === 'average' ? `, ${limit}` : ''}</div>${t.judge === 'week' ? `<div><b>${n1(stats.week(k))}</b>in 7 days, ${limit}</div>` : ''}</div>
+<div class="pad16">${rangePicker()}${chartCard(k, false)}${t.free ? freeCard(k) : ''}${list || '<p class="empty">Nothing logged yet</p>'}${days.length > shownDays ? '<button class="txt older" data-a="older">Show older</button>' : ''}</div>`
+}
+
+function refresh() {
+  if (!removed) last ??= [...entries.values()].filter((e) => !e.deleted).sort((a, b) => b.updated - a.updated)[0] ?? null
+  drawnDay = today()
+  stats = new Stats(entries.values(), trackers)
+  drawHome()
+  drawBar()
+  const el = $(view), top = el.scrollTop
+  if (view === 'graphs') drawGraphs()
+  if (view === 'detail') drawDetail()
+  el.scrollTop = top
+  drawCharts()
+}
+
+function show(v: typeof view) {
+  view = v
+  for (const id of ['home', 'graphs', 'detail']) $(id).hidden = id !== v
+  $(v).scrollTop = 0
+  refresh()
+}
+
+// ---------- Pop-up panel ----------
+
+function openSheet(s: Sheet) {
+  opener = document.activeElement
+  sheet = s
+  $('scrim').hidden = sheetEl.hidden = false
+  $('main').inert = true
+  drawSheet()
+  sheetEl.scrollTop = 0
+}
+function closeSheet() {
+  sheet = null
+  $('scrim').hidden = sheetEl.hidden = true
+  $('main').inert = false
+  if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+}
+
+const newPad = (k: Key): Field[] => k === 'alcohol'
+  ? [{ unit: 'ml', value: '40', fresh: true }, { unit: '%', value: '40', fresh: true }]
+  : [{ unit: trackers[k].typed, value: '', fresh: true }]
+
+/** What the pad holds, in the stored unit. */
+function padAmount(k: Key, pad: Field[]) {
+  const n = pad.map((f) => parseFloat(f.value) || 0)
+  return pad.length > 1 ? alcohol(n[0], n[1]) : Math.round(n[0] * trackers[k].typedPer * 100) / 100
+}
+
+function padHtml(s: Extract<Sheet, { k: Key }>) {
+  const pad = s.pad!, a = padAmount(s.k, pad), edit = s.kind === 'edit'
+  const fields = pad.map((f, i) => `<button class="fld" data-a="field" data-i="${i}" aria-pressed="${i === s.at}"><span class="${f.value ? '' : 'e'}">${f.value || 0}</span> <small>${f.unit}</small></button>`).join('')
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map((x) => `<button data-a="key" data-v="${x}"${x === '⌫' ? ' aria-label="Delete digit"' : ''}>${x}</button>`).join('')
+  const when = s.kind === 'edit' ? `<div class="dt"><label>Day<input type="date" id="edit-day" value="${s.day}" max="${isoDay(today())}"></label><label>Time<input type="time" id="edit-time" value="${s.time}"></label></div>` : ''
+  return `<div class="flds${pad.length > 1 ? ' two' : ''}">${fields}</div><div class="keys">${keys}</div>${when}<button class="go" data-a="save"${a > 0 ? '' : ' disabled'}>${edit ? 'Save' : 'Add'}${pad.length > 1 && a ? ` ${amount(s.k, a)}` : ''}</button>${edit ? '<button class="del" data-a="delete">Delete entry</button>' : ''}`
+}
+
+const top = (title: string) => `<div class="top"><h2>${esc(title)}</h2><button class="round" data-a="close" aria-label="Close">${icon('close')}</button></div>`
+
+function drawSheet() {
+  const s = sheet
+  if (!s) return
+  if (s.kind === 'connection') {
+    sheetEl.className = 'form'
+    sheetEl.setAttribute('aria-label', 'Google Sheet')
+    const on = !!sync.connection
+    sheetEl.innerHTML = `${top('Google Sheet')}<p>${on ? 'Connected. Entries are saved on this phone first, then in your sheet.' : 'Without a sheet, entries exist only on this phone.'}</p>
+<label>Script address<input id="c-url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="https://script.google.com/…/exec" value="${esc(s.url)}"></label>
+<label>Key<input id="c-key" type="password" autocapitalize="off" autocorrect="off" autocomplete="off" value="${esc(s.key)}"></label>
+${s.message ? `<p class="bad" role="alert">${esc(s.message)}</p>` : ''}
+<button class="go" data-a="connect"${s.busy ? ' disabled' : ''}>${s.busy ? 'Connecting…' : on ? 'Save and reload from sheet' : 'Connect'}</button>`
+    return
+  }
+  const { k } = s, t = trackers[k]
+  sheetEl.className = k
+  const title = s.kind === 'edit' ? `Edit ${s.entry.preset || t.name.toLowerCase()}` : t.name
+  sheetEl.setAttribute('aria-label', title)
+  if (s.kind === 'edit') { sheetEl.innerHTML = top(title) + padHtml(s); return }
+  const when = `<div class="seg"><button data-a="when" data-v="0" aria-pressed="${s.ago === 0}">Now</button><button data-a="when" data-v="1" aria-pressed="${s.ago === 1}">Yesterday</button><label aria-pressed="${s.ago > 1}">${s.ago > 1 ? fmtDay(today() - s.ago, { day: 'numeric', month: 'short' }) : 'Other day'}<input type="date" id="other-day" aria-label="Other day" max="${isoDay(today())}" value="${isoDay(today() - s.ago)}"></label></div>`
+  if (s.pad && !t.pad) { sheetEl.innerHTML = top(title) + when + padHtml(s); return }
+  const tiles = t.presets.map((p, i) => `<button class="tile${i || t.pad ? '' : ' def'}" data-a="preset" data-i="${i}">${esc(p.name)}${p.note ? `<small>${esc(p.note)}</small>` : ''}</button>`).join('')
+  const other = t.pad ? '' : `<button class="tile oth${t.columns === 3 ? ' wide' : ''}" data-a="other">Other amount</button>`
+  sheetEl.innerHTML = `${top(title)}${when}<div class="grid${t.columns === 3 ? ' three' : ''}">${tiles}${other}</div>${t.pad ? padHtml(s) : ''}`
+}
+
+function press(v: string) {
+  if (!sheet || sheet.kind === 'connection' || !sheet.pad) return
+  const f = sheet.pad[sheet.at]
+  if (sheet.kind === 'edit') sheet.typed = true
+  if (v === '⌫') f.value = f.value.slice(0, -1)
+  else {
+    if (f.fresh) f.value = ''
+    if (!(v === '.' && f.value.includes('.')) && f.value.length < 5) f.value = v === '.' && !f.value ? '0.' : f.value === '0' && v !== '.' ? v : f.value + v
+  }
+  f.fresh = false
+  drawSheet()
+}
+
+async function connect() {
+  if (sheet?.kind !== 'connection' || sheet.busy) return
+  const s = sheet, c: Connection = { url: s.url.trim(), key: s.key.trim() }
+  if (!/^https?:\/\/\S+$/.test(c.url) || !c.key) { s.message = 'Both the script address and the key are needed'; drawSheet(); return }
+  s.busy = true
+  s.message = ''
+  drawSheet()
+  try {
+    await sync.connect(c)
+    await setValue('connection', c)
+    if (sheet === s) closeSheet()
+  } catch (e) {
+    s.message = e instanceof Error ? e.message : String(e)
+    s.busy = false
+    if (sheet === s) drawSheet()
+  }
+  buildHome()
+  refresh()
+}
+
+// ---------- Input ----------
+
+const actions: Record<string, (d: DOMStringMap) => void> = {
+  tab(d) { tab = d.v === 'graphs' ? 'graphs' : 'home'; show(tab) },
+  back() { show(tab) },
+  detail(d) { if (isKey(d.k!)) { current = d.k; shownDays = 14; show('detail') } },
+  older() { shownDays += 30; refresh() },
+  add(d) {
+    const k = d.k as Key, p = trackers[k].presets[0]
+    if (trackers[k].pad) actions.more(d)
+    else log(k, p.name, p.amount)
+  },
+  more(d) { const k = d.k as Key; openSheet({ kind: 'log', k, ago: 0, pad: trackers[k].pad ? newPad(k) : null, at: 0 }) },
+  range(d) { range = d.v === 'year' ? 'year' : (Number(d.v) as Range); year = yearOf(today()); refresh() },
+  year(d) { year += Number(d.v); refresh() },
+  undo() {
+    if (removed) { const e = removed; removed = null; e.deleted = false; last = e; save(e) }
+    else if (last) remove(last)
+  },
+  close: closeSheet,
+  when(d) { if (sheet?.kind === 'log') { sheet.ago = Number(d.v); drawSheet() } },
+  other() { if (sheet?.kind === 'log') { sheet.pad = newPad(sheet.k); drawSheet() } },
+  preset(d) {
+    if (sheet?.kind !== 'log') return
+    const { k, ago } = sheet, p = trackers[k].presets[Number(d.i)]
+    closeSheet()
+    log(k, p.name, p.amount, ago)
+  },
+  field(d) { if (sheet && sheet.kind !== 'connection' && sheet.pad) { sheet.at = Number(d.i); sheet.pad[sheet.at].fresh = true; drawSheet() } },
+  key(d) { press(d.v!) },
+  save() {
+    if (!sheet || sheet.kind === 'connection' || !sheet.pad) return
+    const s = sheet, a = padAmount(s.k, sheet.pad)
+    if (!(a > 0)) return
+    closeSheet()
+    if (s.kind === 'log') return log(s.k, '', a, s.ago)
+    const e = s.entry
+    if (s.typed && a !== e.amount) { e.amount = a; e.preset = '' }
+    if (s.day && s.time && (s.day !== isoDay(e.day) || s.time !== hm(e.ts))) {
+      const [h, m] = s.time.split(':').map(Number)
+      e.ts = Math.min(Date.now(), toTs(parseDay(s.day), h, m))
+      e.day = dayOf(e.ts)
+    }
+    save(e)
+  },
+  delete() { if (sheet?.kind === 'edit') { const e = sheet.entry; closeSheet(); remove(e) } },
+  edit(d) {
+    const e = entries.get(d.id!)
+    if (!e) return
+    const t = trackers[e.tracker]
+    openSheet({ kind: 'edit', k: e.tracker, entry: e, typed: false, at: 0, day: isoDay(e.day), time: hm(e.ts), pad: [{ unit: t.typed, value: n1(e.amount / t.typedPer), fresh: true }] })
+  },
+  connection() { openSheet({ kind: 'connection', url: sync.connection?.url ?? '', key: sync.connection?.key ?? '', message: sync.error, busy: false }) },
+  connect: () => void connect(),
+}
+
+document.addEventListener('click', (ev) => {
+  const b = (ev.target as Element).closest<HTMLElement>('[data-a]')
+  if (b) actions[b.dataset.a!]?.(b.dataset)
+})
+document.addEventListener('input', (ev) => {
+  const i = ev.target as HTMLInputElement
+  if (sheet?.kind === 'connection') { if (i.id === 'c-url') sheet.url = i.value; if (i.id === 'c-key') sheet.key = i.value }
+  if (sheet?.kind === 'edit') { if (i.id === 'edit-day') sheet.day = i.value; if (i.id === 'edit-time') sheet.time = i.value }
+})
+document.addEventListener('change', (ev) => {
+  const i = ev.target as HTMLInputElement
+  if (sheet?.kind === 'log' && i.id === 'other-day' && i.value) { sheet.ago = Math.max(0, today() - parseDay(i.value)); drawSheet() }
+})
+document.addEventListener('keydown', (ev) => {
+  if (!sheet) return
+  if (ev.key === 'Escape') return closeSheet()
+  if ((ev.target as Element).tagName === 'INPUT') { if (ev.key === 'Enter' && sheet.kind === 'connection') void connect(); return }
+  const v = ev.key === 'Backspace' ? '⌫' : ev.key === ',' ? '.' : ev.key
+  if (/^[0-9.⌫]$/.test(v)) { ev.preventDefault(); press(v) }
+})
+const point = (ev: PointerEvent) => {
+  const svg = (ev.target as Element).closest?.<SVGSVGElement>('svg[data-chart]')
+  if (!svg) return
+  const k = svg.dataset.chart as Key, p = points(k, stats, range, year), box = svg.getBoundingClientRect(), i = hit(ev.clientX - box.left, box.width, p.length), q = p[i]
+  drawChart(svg, i)
+  svg.parentElement!.querySelector('.hd span')!.innerHTML = `${q.label}: <b class="now">${val(k, q.value)} ${unit(k, q.value, trackers)}</b>${q.mean === null ? '' : `, average ${n1(q.mean)}`}`
+}
+document.addEventListener('pointerdown', point)
+document.addEventListener('pointermove', point)
+
+// iOS has no background sync, so waiting entries go out whenever the app is open.
+const wake = () => {
+  if (document.visibilityState !== 'visible') return
+  if (today() !== drawnDay) refresh()
+  void sync.push()
+}
+document.addEventListener('visibilitychange', wake)
+window.addEventListener('online', wake)
+setInterval(() => { if (today() !== drawnDay) refresh(); if (sync.waiting()) wake() }, 30_000)
+new ResizeObserver(drawCharts).observe($('phone'))
+
+// ---------- Start ----------
+
+async function start() {
+  const [saved, rows, connection] = await Promise.all([loadEntries(), getValue<SettingRow[]>('settings'), getValue<Connection>('connection')])
+  for (const e of saved) if (!entries.has(e.id)) entries.set(e.id, e)
+  if (rows) trackers = applySettings(rows)
+  sync.connection = connection ?? null
+  refresh()
+  void sync.push()
+  void navigator.storage?.persist?.()
+}
+buildHome()
+refresh()
+start().catch((e) => alert(`Could not open the saved data: ${e}`))

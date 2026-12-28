@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4f4f7">
+<meta name="robots" content="noindex">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Tracker">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+</head>
+<body>
+<div id="phone">
+  <div id="main">
+    <div class="view" id="home"><header><h1 id="date"></h1><button id="sync" data-a="connection"></button></header><div id="bands"></div></div>
+    <div class="view" id="graphs" hidden></div>
+    <div class="view" id="detail" hidden></div>
+    <div id="bar">
+      <nav id="nav"></nav>
+      <div id="last" role="status"><span id="lastT"></span><button class="txt" id="undo" data-a="undo">Undo</button></div>
+    </div>
+  </div>
+  <div id="scrim" data-a="close" hidden></div>
+  <div id="sheet" role="dialog" aria-modal="true" hidden></div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
