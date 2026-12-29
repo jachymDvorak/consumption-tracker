@@ -52,7 +52,7 @@ export const DEFAULTS: Record<Key, Tracker> = {
     ],
   },
   sugar: {
-    name: 'Sugar', unit: 'g', shown: 'g', per: 1, limit: 62, judge: 'average', skipEmpty: true,
+    name: 'Sugar', unit: 'g', shown: 'g', per: 1, limit: 25, judge: 'average', skipEmpty: true,
     pad: true, free: false, button: ['+', 'grams'], typed: 'g', typedPer: 1, columns: 3,
     presets: [
       { name: 'Soda', amount: 17, note: '330 ml, 17 g' },
