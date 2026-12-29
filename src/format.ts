@@ -1,4 +1,5 @@
 import type { Key, Tracker } from './trackers'
+import { HABITS, isHabit } from './habits'
 import type { Trackers } from './settings'
 import type { Entry } from './store'
 
@@ -15,7 +16,7 @@ export const amount = (k: Key, a: number) => {
   if (k === 'nicotine') { const p = n1(a / 10.9); return p === '1' ? '1 pouch' : `${p} pouches` }
   return `${n1(a)} ${k === 'water' ? 'ml' : k === 'caffeine' ? 'mg' : 'g'}`
 }
-export const entryName = (e: Entry, t: Trackers) => (!e.preset || e.tracker === 'water' ? `${amount(e.tracker, e.amount)} ${t[e.tracker].name.toLowerCase()}` : e.preset)
+export const entryName = (e: Entry, t: Trackers) => (isHabit(e.tracker) ? HABITS[e.tracker].name : !e.preset || e.tracker === 'water' ? `${amount(e.tracker, e.amount)} ${t[e.tracker].name.toLowerCase()}` : e.preset)
 
 export const limitText = (k: Key, t: Tracker) =>
   `${k === 'water' ? 'min' : 'max'} ${n1(t.limit)}${t.shown === 'l' || t.shown === 'g' ? ` ${t.shown}` : ''}${t.judge === 'week' ? ' a week' : ''}`

@@ -1,10 +1,11 @@
 import './style.css'
 import { KEYS, alcohol, type Key } from './trackers'
+import { HABITS, HABIT_KEYS, habitStats, isHabit, type Habit } from './habits'
 import { applySettings, type SettingRow, type Trackers } from './settings'
 import { Stats, isKey, type Range } from './stats'
 import { getValue, loadEntries, setValue, writeEntries, type Entry } from './store'
 import { Sync, type Connection } from './sync'
-import { DAY, dayOf, fmtDay, hm, isoDay, nameDay, parseDay, toTs, today, yearOf } from './day'
+import { monthStart, weekday, DAY, dayOf, fmtDay, hm, isoDay, nameDay, parseDay, toTs, today, yearOf } from './day'
 import { amount, entryName, esc, limitText, n1, unit, val } from './format'
 import { calendar, chart, hit, points } from './charts'
 import { icon } from './icons'
@@ -26,7 +27,9 @@ const entries = new Map<string, Entry>()
 let stats = new Stats([], trackers)
 let view: 'home' | 'graphs' | 'detail' = 'home'
 let tab: 'home' | 'graphs' = 'home'
-let current: Key = 'water'
+let current: Key | Habit = 'water'
+/** Months back from this one on a habit's page. */
+let monthsBack = 0
 let range: Range = 7
 let year = yearOf(today())
 let shownDays = 14
@@ -64,7 +67,7 @@ function save(...changed: Entry[]) {
   saving.then(() => sync.push(), (err) => alert(`Not saved on this phone: ${err}`))
 }
 
-function create(k: Key, preset: string, value: number, ago = 0): Entry {
+function create(k: Key | Habit, preset: string, value: number, ago = 0): Entry {
   const ts = Date.now() - ago * DAY
   return { id: crypto.randomUUID(), ts, day: dayOf(ts), tracker: k, preset, amount: value, updated: 0, dirty: true, deleted: false }
 }
@@ -96,6 +99,19 @@ function undoRewrite() {
   save(...gone, ...(made ? [made] : []))
 }
 
+/** Marks a day as done, or takes the mark away. */
+function toggle(h: Habit, day = today()) {
+  const marks = [...entries.values()].filter((e) => e.tracker === h && e.day === day && !e.deleted)
+  if (marks.length) {
+    marks.slice(1).forEach((e) => { e.deleted = true; save(e) })
+    return remove(marks[0])
+  }
+  last = create(h, HABITS[h].note, 1)
+  if (day !== today()) Object.assign(last, { day, ts: toTs(day, 12, 0) })
+  removed = rewrite = null
+  save(last)
+}
+
 function remove(e: Entry) {
   e.deleted = true
   removed = e
@@ -113,10 +129,21 @@ function buildHome() {
     return `<section class="band ${k}" id="b-${k}"><button class="info" data-a="detail" data-k="${k}"></button>${
       `<div class="tools"><button class="more" data-a="change" data-k="${k}" aria-label="${t.name}: change today's amount">${icon('pencil')}</button>${t.pad ? '' : `<button class="more" data-a="more" data-k="${k}" aria-label="${t.name}: other amounts">${icon('dots')}</button>`}</div>`
     }<button class="add" data-a="add" data-k="${k}"><svg viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="${R}"/><circle class="p" cx="38" cy="38" r="${R}" stroke-dasharray="${RING}"/></svg><span></span></button></section>`
-  }).join('')
+  }).join('') + `<div class="habits">${HABIT_KEYS.map((h) => `<section class="habit ${h}" id="b-${h}"><button class="info" data-a="detail" data-k="${h}"></button><button class="check" data-a="toggle" data-k="${h}"></button></section>`).join('')}</div>`
+}
+
+function drawHabits() {
+  for (const h of HABIT_KEYS) {
+    const s = habitStats(entries.values(), h), done = s.done.has(today()), week = s.last(7), card = $(`b-${h}`), check = card.querySelector('.check')!
+    card.querySelector('.info')!.innerHTML = `<b>${HABITS[h].name}</b><span>${done ? 'Done today' : 'Not yet today'}</span><span>${week.all ? `${week.days} of ${week.all} ${week.all === 1 ? 'day' : 'days'}` : '\u00a0'}</span>`
+    check.setAttribute('aria-pressed', String(done))
+    check.setAttribute('aria-label', `${HABITS[h].name} done today`)
+    check.innerHTML = icon(done ? 'check' : h)
+  }
 }
 
 function drawHome() {
+  drawHabits()
   $('date').textContent = fmtDay(today(), { weekday: 'long', day: 'numeric', month: 'short' })
   for (const k of KEYS) {
     const t = trackers[k], card = $(`b-${k}`), v = stats.sum(k, today()), judged = stats.judged(k), over = stats.over(k)
@@ -143,7 +170,7 @@ function drawBar() {
   $('lastT').innerHTML = rewrite
     ? `<small>Today changed to</small>${esc(`${amount(rewrite.k, rewrite.made?.amount ?? 0)} ${rewrite.k === 'nicotine' ? '' : trackers[rewrite.k].name.toLowerCase()}`)}`
     : e
-    ? `<small>${removed ? 'Removed' : `Added ${e.day === today() ? hm(e.ts) : nameDay(e.day).toLowerCase()}`}</small>${esc(entryName(e, trackers))}`
+    ? `<small>${removed ? 'Removed' : `Added ${e.day === today() ? hm(e.ts) : nameDay(e.day).replace('Yesterday', 'yesterday')}`}</small>${esc(entryName(e, trackers))}`
     : 'Nothing logged yet'
   $('undo').hidden = !e && !rewrite
   $('undo').textContent = removed ? 'Restore' : 'Undo'
@@ -190,9 +217,25 @@ function freeCard(k: Key) {
 }
 
 const rowHtml = (e: Entry) =>
-  `<button class="row" data-a="edit" data-id="${esc(e.id)}"><span>${hm(e.ts)}</span><span>${esc(e.preset || 'Custom amount')}</span><span>${e.tracker === 'water' && e.preset ? '' : amount(e.tracker, e.amount)}</span></button>`
+  `<button class="row" data-a="edit" data-id="${esc(e.id)}"><span>${hm(e.ts)}</span><span>${esc(e.preset || 'Custom amount')}</span><span>${isHabit(e.tracker) || (e.tracker === 'water' && e.preset) ? '' : amount(e.tracker, e.amount)}</span></button>`
+
+function drawHabit(h: Habit) {
+  const s = habitStats(entries.values(), h), week = s.last(7), month = s.last(30), now = today()
+  const [y, m] = isoDay(now).split('-').map(Number), at = new Date(Date.UTC(y, m - 1 - monthsBack, 1))
+  const from = monthStart(at.getUTCFullYear(), at.getUTCMonth()), next = new Date(Date.UTC(y, m - monthsBack, 1)), to = monthStart(next.getUTCFullYear(), next.getUTCMonth()) - 1
+  const of = (x: { days: number; all: number }) => `<b>${x.days} <small>of ${x.all}</small></b>`
+  let cells = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<span>${d}</span>`).join('') + '<span></span>'.repeat(weekday(from))
+  for (let n = from; n <= to; n++) {
+    const done = s.done.has(n), missed = !done && n >= s.first && n < now
+    cells += `<button data-a="toggle" data-k="${h}" data-day="${n}" class="${missed ? 'missed' : ''}${n === now ? ' now' : ''}" aria-pressed="${done}" aria-label="${nameDay(n)}, ${done ? 'done' : 'not done'}"${n > now ? ' disabled' : ''}>${n - from + 1}</button>`
+  }
+  $('detail').innerHTML = `<header><button class="round" data-a="back" aria-label="Back">${icon('back')}</button><h1>${HABITS[h].name}</h1><span class="round ghost"></span></header>
+<div class="stats"><div>${of(week)}${week.all < 7 ? 'so far' : 'last 7 days'}</div><div>${of(month)}${month.all < 30 ? 'since you started' : 'last 30 days'}</div><div><b>${s.streak}</b>in a row</div></div>
+<div class="pad16"><section class="chart ${h}"><div class="yr"><button class="round" data-a="month" data-v="1" aria-label="Previous month">${icon('back')}</button>${fmtDay(from, { month: 'long', year: 'numeric' })}<button class="round" data-a="month" data-v="-1" aria-label="Next month"${monthsBack ? '' : ' disabled'}>${icon('next')}</button></div><div class="month">${cells}</div></section><p class="sub">${HABITS[h].note}. Tap a day to change it. Grey days were missed.</p></div>`
+}
 
 function drawDetail() {
+  if (isHabit(current)) return drawHabit(current)
   const k = current, t = trackers[k], v = stats.sum(k, today()), mean = stats.average7(k), byDay = new Map<number, Entry[]>()
   for (const e of [...entries.values()].filter((x) => x.tracker === k && !x.deleted).sort((a, b) => b.ts - a.ts)) {
     if (!byDay.has(e.day)) byDay.set(e.day, [])
@@ -337,7 +380,9 @@ async function connect() {
 const actions: Record<string, (d: DOMStringMap) => void> = {
   tab(d) { tab = d.v === 'graphs' ? 'graphs' : 'home'; show(tab) },
   back() { show(tab) },
-  detail(d) { if (isKey(d.k!)) { current = d.k; shownDays = 14; show('detail') } },
+  toggle(d) { if (isHabit(d.k!)) toggle(d.k, d.day ? Number(d.day) : undefined) },
+  month(d) { monthsBack = Math.max(0, monthsBack + Number(d.v)); refresh() },
+  detail(d) { if (isKey(d.k!) || isHabit(d.k!)) { monthsBack = 0; current = d.k; shownDays = 14; show('detail') } },
   older() { shownDays += 30; refresh() },
   add(d) {
     const k = d.k as Key, p = trackers[k].presets[0]
@@ -392,7 +437,7 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
   delete() { if (sheet?.kind === 'edit') { const e = sheet.entry; closeSheet(); remove(e) } },
   edit(d) {
     const e = entries.get(d.id!)
-    if (!e) return
+    if (!e || isHabit(e.tracker)) return
     const t = trackers[e.tracker]
     openSheet({ kind: 'edit', k: e.tracker, entry: e, typed: false, at: 0, day: isoDay(e.day), time: hm(e.ts), pad: [{ unit: t.typed, value: n1(e.amount / t.typedPer), fresh: true }] })
   },

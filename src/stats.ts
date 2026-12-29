@@ -1,6 +1,7 @@
 import { KEYS, type Key } from './trackers'
 import type { Trackers } from './settings'
 import type { Entry } from './store'
+import { isHabit } from './habits'
 import { monthStart, today, weekday } from './day'
 
 export type Range = 7 | 30 | 90 | 'year'
@@ -14,7 +15,7 @@ export class Stats {
 
   constructor(entries: Iterable<Entry>, private t: Trackers) {
     for (const e of entries) {
-      if (e.deleted) continue
+      if (e.deleted || isHabit(e.tracker)) continue
       const id = `${e.tracker}:${e.day}`
       this.sums.set(id, (this.sums.get(id) ?? 0) + e.amount / t[e.tracker].per)
       this.used.add(e.day)

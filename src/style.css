@@ -5,6 +5,8 @@
 .fat{--t:#f1eefc;--c:#b9abee;--i:#6652b0}
 .alcohol{--t:#fdf5e0;--c:#f2cb6c;--i:#8a6200}
 .nicotine{--t:#e8f7f4;--c:#83d0c2;--i:#1b7768}
+.stretching{--t:#eef6e6;--c:#a9d38c;--i:#47752a}
+.supplements{--t:#feefe5;--c:#f6b68c;--i:#a4531c}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;overscroll-behavior:none}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;-webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased}
@@ -25,7 +27,7 @@ svg.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;str
 /* home */
 #bands{flex:1;display:flex;flex-direction:column;gap:10px;padding:0 14px}
 
-.band{flex:1 0 86px;max-height:128px;display:flex;align-items:center;gap:8px;padding:0 12px 0 0;background:var(--card);border-radius:24px;box-shadow:0 1px 3px #0000000a}
+.band{flex:1 0 80px;max-height:128px;display:flex;align-items:center;gap:8px;padding:0 12px 0 0;background:var(--card);border-radius:24px;box-shadow:0 1px 3px #0000000a}
 .info{flex:1;min-width:0;white-space:nowrap;align-self:stretch;text-align:left;padding:6px 0 6px 18px;display:flex;flex-direction:column;justify-content:center;border-radius:24px}
 .info b{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;color:var(--i);line-height:20px}
 .info b svg{width:18px;height:18px}
@@ -103,7 +105,8 @@ nav [aria-current]{color:var(--ink);background:var(--soft)}
 .dt input{display:block;width:100%;height:46px;margin:4px 0 0 -4px;border:0;border-radius:16px;background:var(--card);padding:0 12px;color:var(--ink);font-size:16px;-webkit-appearance:none;appearance:none}
 .seg label input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .seg label input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%}
-@media(max-height:680px){header{height:52px}header h1{font-size:24px}#bands{gap:8px}.band{flex-basis:82px}.add{width:68px;height:68px}.add small{font-size:11px}.info strong{line-height:30px;font-size:25px}.view{padding-bottom:80px}#bar{bottom:10px}.keys button{height:42px}}
+@media(max-height:880px){#bands{gap:8px}.band{flex-basis:78px}.info{padding-block:3px}.info strong{font-size:26px;line-height:31px}}
+@media(max-height:680px){header{height:52px}header h1{font-size:24px}#bands{gap:8px}.band{flex-basis:78px}.add{width:68px;height:68px}.add small{font-size:11px}.info strong{line-height:30px;font-size:25px}.view{padding-bottom:80px}#bar{bottom:10px}.keys button{height:42px}}
 @media(min-width:600px){
  body{background:#e6e6ea}
  body{display:grid;place-items:center;padding:20px}
@@ -126,3 +129,16 @@ nav [aria-current]{color:var(--ink);background:var(--soft)}
 .more .ic{width:20px;height:20px}
 .sub{font-size:13px;color:var(--dim);padding:12px 6px 6px}
 @media(max-width:379px){.info{padding-left:14px}.band{gap:4px}.tools{gap:2px}.more{width:36px}.info strong small{font-size:13px}}
+.habits{display:flex;gap:10px;flex:none}
+.habit{flex:1;display:flex;align-items:center;height:64px;padding-right:9px;background:var(--card);border-radius:24px;box-shadow:0 1px 3px #0000000a}
+.habit .info{padding:4px 0 4px 14px}.habit .info span{font-size:12px;line-height:15px}
+.check{flex:none;width:50px;height:50px;border-radius:50%;display:grid;place-items:center;background:var(--t);color:var(--i);transition:transform .15s}
+.check[aria-pressed=true]{background:var(--c);color:#fff}.check[aria-pressed=true] .ic{color:var(--ink)}.check:active{transform:scale(.92)}
+.month{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;padding:12px 0 6px;text-align:center}
+.month span{font-size:12px;color:var(--dim)}
+.month button{height:42px;border-radius:14px;font-size:15px;color:var(--dim)}
+.month .missed{background:var(--soft)}.month [aria-pressed=true]{background:var(--c);color:var(--ink);font-weight:600}
+.month .now{box-shadow:inset 0 0 0 1.5px var(--i)}.month :disabled{opacity:.4}
+.stats b small{font-size:14px;font-weight:500;letter-spacing:0;color:var(--dim)}
+.ghost{visibility:hidden}
+@media(max-width:374px){.habits{gap:6px}.habit .info{padding-left:12px}.habit .info b{font-size:13px}.check{width:44px;height:44px}}

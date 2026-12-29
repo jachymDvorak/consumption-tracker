@@ -1,6 +1,7 @@
 # Tracker
 
-A one-tap iPhone tracker for water, caffeine, sugar, saturated fat, alcohol and nicotine.
+A one-tap iPhone tracker for water, caffeine, sugar, saturated fat, alcohol and nicotine,
+plus daily check-offs for stretching and supplements.
 It is a web app added to the home screen. Entries are saved on the phone first, then in a
 Google Sheet through a small Apps Script.
 
@@ -38,6 +39,13 @@ Do this once for real data, and once more with a second sheet for testing. Each 
 After changing `Code.gs`, use **Deploy > Manage deployments > Edit > New version**. That keeps
 the address.
 
+## Daily habits
+
+Stretching and supplements are done once a day or not at all. Tap the circle to mark today,
+tap again to take it back. Tap the name for a calendar, where any past day can be changed.
+A done day is one row with amount 1. A day without a row was missed. Habits do not count as
+logging for the averages.
+
 ## Fix a mistake
 
 **Undo** at the bottom reverses the last change. The pencil on a card rewrites today's amount
@@ -67,6 +75,7 @@ saturated fat they count as zero only if something else was logged that day.
 |---|---|
 | `src/trackers.ts` | Trackers, default presets and limits |
 | `src/stats.ts`, `src/day.ts` | Totals, averages, zero days, the 04:00 day |
+| `src/habits.ts` | Stretching and supplements |
 | `src/store.ts`, `src/sync.ts` | Storage on the phone and the queue to the sheet |
 | `src/main.ts`, `src/charts.ts` | Screens |
 | `apps-script/Code.gs` | The script behind the sheet |

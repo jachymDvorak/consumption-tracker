@@ -1,3 +1,4 @@
+import type { Habit } from './habits'
 import type { Key } from './trackers'
 
 export type Entry = {
@@ -5,7 +6,7 @@ export type Entry = {
   /** Time in ms. `day` is fixed when logging, so travelling never moves old entries. */
   ts: number
   day: number
-  tracker: Key
+  tracker: Key | Habit
   /** Preset name, or '' for a typed amount. */
   preset: string
   /** In the tracker's stored unit. */

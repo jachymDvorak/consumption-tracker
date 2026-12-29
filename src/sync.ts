@@ -1,6 +1,7 @@
-import { KEYS, type Key } from './trackers'
+import { KEYS } from './trackers'
 import { defaultRows, type SettingRow } from './settings'
 import { DEFAULTS } from './trackers'
+import { isHabit } from './habits'
 import type { Entry } from './store'
 import { isoDay, isoTime, parseDay } from './day'
 
@@ -26,14 +27,14 @@ const TIMEOUT = 25_000
 
 export const toRow = (e: Entry): Row => ({
   id: e.id, time: isoTime(e.ts), day: isoDay(e.day), tracker: e.tracker, preset: e.preset || 'Custom',
-  amount: e.amount, unit: DEFAULTS[e.tracker].unit, updated: e.updated,
+  amount: e.amount, unit: isHabit(e.tracker) ? 'done' : DEFAULTS[e.tracker].unit, updated: e.updated,
 })
 
 export const fromRow = (r: Row): Entry | null => {
   const ts = Date.parse(r.time), day = parseDay(String(r.day)), amount = Number(r.amount)
-  if (!r.id || !(KEYS as string[]).includes(r.tracker) || !Number.isFinite(ts) || !Number.isFinite(day) || !(amount > 0)) return null
+  if (!r.id || !((KEYS as string[]).includes(r.tracker) || isHabit(r.tracker)) || !Number.isFinite(ts) || !Number.isFinite(day) || !(amount > 0)) return null
   return {
-    id: String(r.id), ts, day, tracker: r.tracker as Key, preset: r.preset === 'Custom' ? '' : String(r.preset).replace(/^'(?=[=+\-@])/, ''),
+    id: String(r.id), ts, day, tracker: r.tracker as Entry['tracker'], preset: r.preset === 'Custom' ? '' : String(r.preset).replace(/^'(?=[=+\-@])/, ''),
     amount, updated: Number(r.updated) || ts, dirty: false, deleted: false,
   }
 }
