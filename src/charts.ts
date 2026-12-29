@@ -2,7 +2,7 @@ import type { Key } from './trackers'
 import type { Trackers } from './settings'
 import type { Range, Stats } from './stats'
 import { fmtDay, monthStart, nameDay, today, weekday } from './day'
-import { limitText, n1, unit, val } from './format'
+import { esc, limitText, n1 } from './format'
 
 export type Point = { day: number; label: string; value: number; mean: number | null }
 
@@ -56,9 +56,9 @@ export function chart(k: Key, p: Point[], s: Stats, trackers: Trackers, range: R
   return h
 }
 
-/** Zero days as a small calendar: a row per week for short ranges, a column per week for long ones. */
-export function calendar(k: Key, s: Stats, trackers: Trackers, range: Range, [from, to]: [number, number], withToday: boolean, none: (n: number) => boolean) {
-  const now = today(), end = withToday ? now : to, start = from - weekday(from), weeks = Math.floor((end - start) / 7) + 1
+/** Yes/no days as a small calendar: a row per week for short ranges, a column per week for long ones. */
+export function calendar(range: Range, [from, end]: [number, number], mark: (n: number) => 'full' | 'open' | 'empty', title: (n: number) => string) {
+  const start = from - weekday(from), weeks = Math.floor((end - start) / 7) + 1
   const byRow = range === 7 || range === 30, WIDTH = 326, gap = byRow ? 6 : weeks > 20 ? 1.5 : 4
   const fit = byRow ? (WIDTH + gap) / 7 - gap : (WIDTH - 32 + gap) / weeks - gap
   const ch = byRow ? 18 : Math.min(fit, 14), cw = byRow ? fit : ch, labels = byRow || ch > 8, off = byRow ? 18 : labels ? 32 : 0
@@ -69,9 +69,9 @@ export function calendar(k: Key, s: Stats, trackers: Trackers, range: Range, [fr
     else if (i % 2 === 0) h += `<text x="0" y="${i * (ch + gap) + ch / 2 + 4}" style="font-size:11px">${d}</text>`
   })
   for (let n = from; n <= end; n++) {
-    const week = Math.floor((n - start) / 7), d = weekday(n), free = none(n), open = n === now && free
+    const week = Math.floor((n - start) / 7), d = weekday(n), m = mark(n)
     const x = byRow ? d * (cw + gap) : off + week * (cw + gap), y = byRow ? off + week * (ch + gap) : d * (ch + gap)
-    h += `<rect x="${x}" y="${y}" width="${cw}" height="${ch}" rx="${Math.min(ch / 3, 6)}" fill="${open ? 'none' : free ? 'var(--c)' : '#ececf0'}"${open ? ' stroke="var(--c)" stroke-width="1.5"' : ''}><title>${nameDay(n)}: ${val(k, s.sum(k, n))} ${unit(k, s.sum(k, n), trackers)}</title></rect>`
+    h += `<rect x="${x}" y="${y}" width="${cw}" height="${ch}" rx="${Math.min(ch / 3, 6)}" fill="${m === 'open' ? 'none' : m === 'full' ? 'var(--c)' : '#ececf0'}"${m === 'open' ? ' stroke="var(--c)" stroke-width="1.5"' : ''}><title>${nameDay(n)}: ${esc(title(n))}</title></rect>`
   }
   const height = byRow ? off + weeks * (ch + gap) - gap : 7 * (ch + gap) - gap
   return `<svg class="g" viewBox="-1 -1 328 ${height + 2}" aria-hidden="true">${h}</svg>`

@@ -205,15 +205,27 @@ function drawChart(svg: SVGSVGElement, active = -1) {
   if (svg.clientWidth) svg.innerHTML = chart(k, points(k, stats, range, year), stats, trackers, range, svg.clientWidth, active)
 }
 
+function habitCard(h: Habit) {
+  const s = habitStats(entries.values(), h), now = today()
+  const from = Math.max(s.first, range === 'year' ? monthStart(year) : now - range + 1), end = range === 'year' ? Math.min(now, monthStart(year + 1) - 1) : now
+  let done = 0
+  for (let n = from; n <= end; n++) if (s.done.has(n)) done++
+  // Today counts only once it is done, as on the habit's own page.
+  const all = Math.max(0, end - from + 1) - (end === now && !s.done.has(now) ? 1 : 0), empty = !s.done.size || end < from
+  return `<section class="chart free ${h}"><button class="hd" data-a="detail" data-k="${h}"><b>${icon(h)}${HABITS[h].name}</b><span>${empty ? 'nothing logged' : `${done} of ${all} ${all === 1 ? 'day' : 'days'}`}</span></button>${
+    empty ? '' : calendar(range, [from, end], (n) => (s.done.has(n) ? 'full' : n === now ? 'open' : 'empty'), (n) => (s.done.has(n) ? 'done' : 'not done')) + '<p>Coloured days were done, grey days missed.</p>'
+  }</section>`
+}
+
 function drawGraphs() {
-  $('graphs').innerHTML = `<header><h1>Graphs</h1></header><div class="pad16">${rangePicker()}${KEYS.map((k) => chartCard(k, true)).join('')}</div>`
+  $('graphs').innerHTML = `<header><h1>Graphs</h1></header><div class="pad16">${rangePicker()}${KEYS.map((k) => chartCard(k, true)).join('')}${HABIT_KEYS.map(habitCard).join('')}</div>`
 }
 
 function freeCard(k: Key) {
   const span = stats.span(range, year), f = stats.free(k, span)
   if (!f.allDays) return ''
   const thisYear = range !== 'year' || year === yearOf(today())
-  return `<section class="chart free ${k}"><div class="hd"><b>${trackers[k].name}-free</b><span>${range === 'year' ? year : `last ${range} days`}</span></div><div class="n"><div><b>${f.days} <small>of ${f.allDays}</small></b>days</div><div><b>${f.weeks} <small>of ${f.allWeeks}</small></b>full weeks</div><div><b>${f.streak}</b>in a row now</div></div>${calendar(k, stats, trackers, range, span, thisYear, f.none)}<p>Coloured days had none. Weeks run Monday to Sunday.</p></section>`
+  return `<section class="chart free ${k}"><div class="hd"><b>${trackers[k].name}-free</b><span>${range === 'year' ? year : `last ${range} days`}</span></div><div class="n"><div><b>${f.days} <small>of ${f.allDays}</small></b>days</div><div><b>${f.weeks} <small>of ${f.allWeeks}</small></b>full weeks</div><div><b>${f.streak}</b>in a row now</div></div>${calendar(range, [span[0], thisYear ? today() : span[1]], (n) => (!f.none(n) ? 'empty' : n === today() ? 'open' : 'full'), (n) => `${val(k, stats.sum(k, n))} ${unit(k, stats.sum(k, n), trackers)}`)}<p>Coloured days had none. Weeks run Monday to Sunday.</p></section>`
 }
 
 const rowHtml = (e: Entry) =>
