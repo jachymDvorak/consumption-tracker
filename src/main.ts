@@ -3,9 +3,9 @@ import { KEYS, alcohol, type Key } from './trackers'
 import { HABITS, HABIT_KEYS, habitStats, isHabit, type Habit } from './habits'
 import { applySettings, type SettingRow, type Trackers } from './settings'
 import { Stats, isKey, type Range } from './stats'
-import { getValue, loadEntries, setValue, writeEntries, type Entry } from './store'
+import { endDayAtFive, getValue, loadEntries, setValue, writeEntries, type Entry } from './store'
 import { Sync, type Connection } from './sync'
-import { monthStart, weekday, DAY, dayOf, fmtDay, hm, isoDay, nameDay, parseDay, toTs, today, yearOf } from './day'
+import { isLate, monthStart, weekday, DAY, dayOf, fmtDay, hm, isoDay, nameDay, parseDay, toTs, today, yearOf } from './day'
 import { amount, entryName, esc, limitText, n1, unit, val } from './format'
 import { calendar, chart, hit, points } from './charts'
 import { icon } from './icons'
@@ -17,7 +17,7 @@ const nav = $('nav'), sheetEl = $('sheet')
 
 type Field = { unit: string; value: string; fresh: boolean }
 type Sheet =
-  | { kind: 'log'; k: Key; ago: number; pad: Field[] | null; at: number }
+  | { kind: 'log'; k: Key; ago: number; count: number; pad: Field[] | null; at: number }
   | { kind: 'edit'; k: Key; entry: Entry; pad: Field[]; at: number; typed: boolean; day: string; time: string }
   | { kind: 'total'; k: Key; pad: Field[]; at: number }
   | { kind: 'connection'; url: string; key: string; message: string; busy: boolean }
@@ -33,8 +33,9 @@ let monthsBack = 0
 let range: Range = 7
 let year = yearOf(today())
 let shownDays = 14
-let last: Entry | null = null
-let removed: Entry | null = null
+/** What the bar at the bottom shows: the entries added together last, or the ones just removed. */
+let last: Entry[] = []
+let removed: Entry[] | null = null
 /** The last rewrite of today's amount: the entries it replaced and the one it made. */
 let rewrite: { k: Key; gone: Entry[]; made: Entry | null } | null = null
 let sheet: Sheet | null = null
@@ -72,10 +73,10 @@ function create(k: Key | Habit, preset: string, value: number, ago = 0): Entry {
   return { id: crypto.randomUUID(), ts, day: dayOf(ts), tracker: k, preset, amount: value, updated: 0, dirty: true, deleted: false }
 }
 
-function log(k: Key, preset: string, value: number, ago = 0) {
-  last = create(k, preset, value, ago)
+function log(k: Key, preset: string, value: number, ago = 0, count = 1) {
+  last = Array.from({ length: count }, () => create(k, preset, value, ago))
   removed = rewrite = null
-  save(last)
+  save(...last)
 }
 
 const todays = (k: Key) => [...entries.values()].filter((e) => e.tracker === k && !e.deleted && e.day === today()).sort((a, b) => b.ts - a.ts)
@@ -86,7 +87,8 @@ function setToday(k: Key, value: number) {
   if (!gone.length && !made) return
   gone.forEach((e) => { e.deleted = true })
   rewrite = { k, gone, made }
-  removed = last = null
+  removed = null
+  last = []
   save(...gone, ...(made ? [made] : []))
 }
 
@@ -95,28 +97,26 @@ function undoRewrite() {
   gone.forEach((e) => { e.deleted = false })
   if (made) made.deleted = true
   rewrite = null
-  last = gone[0] ?? null
+  last = gone.slice(0, 1)
   save(...gone, ...(made ? [made] : []))
 }
 
 /** Marks a day as done, or takes the mark away. */
 function toggle(h: Habit, day = today()) {
   const marks = [...entries.values()].filter((e) => e.tracker === h && e.day === day && !e.deleted)
-  if (marks.length) {
-    marks.slice(1).forEach((e) => { e.deleted = true; save(e) })
-    return remove(marks[0])
-  }
-  last = create(h, HABITS[h].note, 1)
-  if (day !== today()) Object.assign(last, { day, ts: toTs(day, 12, 0) })
+  if (marks.length) return remove(...marks)
+  const e = create(h, HABITS[h].note, 1)
+  if (day !== today()) Object.assign(e, { day, ts: toTs(day, 12, 0) })
+  last = [e]
   removed = rewrite = null
-  save(last)
+  save(e)
 }
 
-function remove(e: Entry) {
-  e.deleted = true
-  removed = e
+function remove(...gone: Entry[]) {
+  gone.forEach((e) => { e.deleted = true })
+  removed = gone
   rewrite = null
-  save(e)
+  save(...gone)
 }
 
 // ---------- Home ----------
@@ -166,11 +166,11 @@ function drawHome() {
 
 function drawBar() {
   nav.innerHTML = (['home', 'graphs'] as const).map((v) => `<button data-a="tab" data-v="${v}" aria-label="${v === 'home' ? 'Home' : 'Graphs'}"${v === tab ? ' aria-current="page"' : ''}>${icon(v)}</button>`).join('')
-  const e = removed ?? last
+  const group = removed ?? last, e = group[0]
   $('lastT').innerHTML = rewrite
     ? `<small>Today changed to</small>${esc(`${amount(rewrite.k, rewrite.made?.amount ?? 0)} ${rewrite.k === 'nicotine' ? '' : trackers[rewrite.k].name.toLowerCase()}`)}`
     : e
-    ? `<small>${removed ? 'Removed' : `Added ${e.day === today() ? hm(e.ts) : nameDay(e.day).replace('Yesterday', 'yesterday')}`}</small>${esc(entryName(e, trackers))}`
+    ? `<small>${removed ? 'Removed' : `Added ${e.day === today() ? hm(e.ts) : nameDay(e.day).replace('Yesterday', 'yesterday')}`}</small>${group.length > 1 && !isHabit(e.tracker) ? `${group.length} × ` : ''}${esc(entryName(e, trackers))}`
     : 'Nothing logged yet'
   $('undo').hidden = !e && !rewrite
   $('undo').textContent = removed ? 'Restore' : 'Undo'
@@ -261,7 +261,7 @@ function drawDetail() {
 }
 
 function refresh() {
-  if (!removed && !rewrite) last ??= [...entries.values()].filter((e) => !e.deleted).sort((a, b) => b.updated - a.updated)[0] ?? null
+  if (!removed && !rewrite && !last.length) last = [...entries.values()].filter((e) => !e.deleted).sort((a, b) => b.updated - a.updated).slice(0, 1)
   drawnDay = today()
   stats = new Stats(entries.values(), trackers)
   drawHome()
@@ -316,7 +316,7 @@ function padHtml(s: Extract<Sheet, { k: Key }>) {
   const fields = pad.map((f, i) => `<button class="fld" data-a="field" data-i="${i}" aria-pressed="${i === s.at}"><span class="${f.value ? '' : 'e'}">${f.value || 0}</span> <small>${f.unit}</small></button>`).join('')
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map((x) => `<button data-a="key" data-v="${x}"${x === '⌫' ? ' aria-label="Delete digit"' : ''}>${x}</button>`).join('')
   const when = s.kind === 'edit' ? `<div class="dt"><label>Day<input type="date" id="edit-day" value="${s.day}" max="${isoDay(today())}"></label><label>Time<input type="time" id="edit-time" value="${s.time}"></label></div>` : ''
-  return `<div class="flds${pad.length > 1 ? ' two' : ''}">${fields}</div><div class="keys">${keys}</div>${when}<button class="go" data-a="save"${a > 0 || (total && pad[0].value) ? '' : ' disabled'}>${edit || total ? 'Save' : 'Add'}${pad.length > 1 && a ? ` ${amount(s.k, a)}` : ''}</button>${edit ? '<button class="del" data-a="delete">Delete entry</button>' : ''}`
+  return `<div class="flds${pad.length > 1 ? ' two' : ''}">${fields}</div><div class="keys">${keys}</div>${when}<button class="go" data-a="save"${a > 0 || (total && pad[0].value) ? '' : ' disabled'}>${edit || total ? 'Save' : 'Add'}${s.kind === 'log' && s.count > 1 ? ` ${s.count} ×` : ''}${pad.length > 1 && a ? ` ${amount(s.k, a)}` : ''}</button>${edit ? '<button class="del" data-a="delete">Delete entry</button>' : ''}`
 }
 
 const top = (title: string) => `<div class="top"><h2>${esc(title)}</h2><button class="round" data-a="close" aria-label="Close">${icon('close')}</button></div>`
@@ -347,11 +347,13 @@ ${s.message ? `<p class="bad" role="alert">${esc(s.message)}</p>` : ''}
   const title = s.kind === 'edit' ? `Edit ${s.entry.preset || t.name.toLowerCase()}` : t.name
   sheetEl.setAttribute('aria-label', title)
   if (s.kind === 'edit') { sheetEl.innerHTML = top(title) + padHtml(s); return }
-  const when = `<div class="seg"><button data-a="when" data-v="0" aria-pressed="${s.ago === 0}">Now</button><button data-a="when" data-v="1" aria-pressed="${s.ago === 1}">Yesterday</button><label aria-pressed="${s.ago > 1}">${s.ago > 1 ? fmtDay(today() - s.ago, { day: 'numeric', month: 'short' }) : 'Other day'}<input type="date" id="other-day" aria-label="Other day" max="${isoDay(today())}" value="${isoDay(today() - s.ago)}"></label></div>`
-  if (s.pad && !t.pad) { sheetEl.innerHTML = top(title) + when + padHtml(s); return }
-  const tiles = t.presets.map((p, i) => `<button class="tile${i || t.pad ? '' : ' def'}" data-a="preset" data-i="${i}">${esc(p.name)}${p.note ? `<small>${esc(p.note)}</small>` : ''}</button>`).join('')
+  const when = `<div class="seg"><button data-a="when" data-v="0" aria-pressed="${s.ago === 0}">Now</button><button data-a="when" data-v="1" aria-pressed="${s.ago === 1}">${isLate() ? fmtDay(today() - 1, { weekday: 'short', day: 'numeric' }) : 'Yesterday'}</button><label aria-pressed="${s.ago > 1}">${s.ago > 1 ? fmtDay(today() - s.ago, { day: 'numeric', month: 'short' }) : 'Other day'}<input type="date" id="other-day" aria-label="Other day" max="${isoDay(today())}" value="${isoDay(today() - s.ago)}"></label></div>`
+  // Sugar and fat are typed, so they skip this and keep the number pad in reach.
+  const many = t.pad ? '' : `<div class="many" role="group" aria-label="How many"><span>How many</span>${[1, 2, 3, 4, 5, 6].map((n) => `<button data-a="count" data-v="${n}" aria-pressed="${n === s.count}">${n}</button>`).join('')}</div>`
+  if (s.pad && !t.pad) { sheetEl.innerHTML = top(title) + when + many + padHtml(s); return }
+  const tiles = t.presets.map((p, i) => `<button class="tile${i || t.pad ? '' : ' def'}" data-a="preset" data-i="${i}">${s.count > 1 ? `${s.count} × ` : ''}${esc(p.name)}${p.note ? `<small>${esc(p.note)}</small>` : ''}</button>`).join('')
   const other = t.pad ? '' : `<button class="tile oth${t.columns === 3 ? ' wide' : ''}" data-a="other">Other amount</button>`
-  sheetEl.innerHTML = `${top(title)}${when}<div class="grid${t.columns === 3 ? ' three' : ''}">${tiles}${other}</div>${t.pad ? padHtml(s) : ''}`
+  sheetEl.innerHTML = `${top(title)}${when}${many}<div class="grid${t.columns === 3 ? ' three' : ''}">${tiles}${other}</div>${t.pad ? padHtml(s) : ''}`
 }
 
 function press(v: string) {
@@ -401,7 +403,7 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
     if (trackers[k].pad) actions.more(d)
     else log(k, p.name, p.amount)
   },
-  more(d) { const k = d.k as Key; openSheet({ kind: 'log', k, ago: 0, pad: trackers[k].pad ? newPad(k) : null, at: 0 }) },
+  more(d) { const k = d.k as Key; openSheet({ kind: 'log', k, ago: 0, count: 1, pad: trackers[k].pad ? newPad(k) : null, at: 0 }) },
   change(d) {
     const k = d.k as Key, { unit, per } = totalUnit(k), sum = todays(k).reduce((n, e) => n + e.amount, 0)
     openSheet({ kind: 'total', k, at: 0, pad: [{ unit, value: n1(sum / per), fresh: true }] })
@@ -410,17 +412,18 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
   year(d) { year += Number(d.v); refresh() },
   undo() {
     if (rewrite) undoRewrite()
-    else if (removed) { const e = removed; removed = null; e.deleted = false; last = e; save(e) }
-    else if (last) remove(last)
+    else if (removed) { last = removed; removed = null; last.forEach((e) => { e.deleted = false }); save(...last) }
+    else if (last.length) remove(...last)
   },
   close: closeSheet,
   when(d) { if (sheet?.kind === 'log') { sheet.ago = Number(d.v); drawSheet() } },
+  count(d) { if (sheet?.kind === 'log') { sheet.count = Number(d.v); drawSheet() } },
   other() { if (sheet?.kind === 'log') { sheet.pad = newPad(sheet.k); drawSheet() } },
   preset(d) {
     if (sheet?.kind !== 'log') return
-    const { k, ago } = sheet, p = trackers[k].presets[Number(d.i)]
+    const { k, ago, count } = sheet, p = trackers[k].presets[Number(d.i)]
     closeSheet()
-    log(k, p.name, p.amount, ago)
+    log(k, p.name, p.amount, ago, count)
   },
   field(d) { if (sheet && sheet.kind !== 'connection' && sheet.pad) { sheet.at = Number(d.i); sheet.pad[sheet.at].fresh = true; drawSheet() } },
   key(d) { press(d.v!) },
@@ -436,7 +439,7 @@ const actions: Record<string, (d: DOMStringMap) => void> = {
     }
     if (!(a > 0)) return
     closeSheet()
-    if (s.kind === 'log') return log(s.k, '', a, s.ago)
+    if (s.kind === 'log') return log(s.k, '', a, s.ago, s.count)
     const e = s.entry
     if (s.typed && a !== e.amount) { e.amount = a; e.preset = '' }
     if (s.day && s.time && (s.day !== isoDay(e.day) || s.time !== hm(e.ts))) {
@@ -506,7 +509,11 @@ new ResizeObserver(drawCharts).observe($('phone'))
 // ---------- Start ----------
 
 async function start() {
-  const [saved, rows, connection] = await Promise.all([loadEntries(), getValue<SettingRow[]>('settings'), getValue<Connection>('connection')])
+  const [saved, rows, connection, dayEnd] = await Promise.all([loadEntries(), getValue<SettingRow[]>('settings'), getValue<Connection>('connection'), getValue<number>('dayEnd')])
+  if (dayEnd !== 5) {
+    await writeEntries(endDayAtFive(saved))
+    await setValue('dayEnd', 5)
+  }
   for (const e of saved) if (!entries.has(e.id)) entries.set(e.id, e)
   if (rows) trackers = applySettings(rows)
   sync.connection = connection ?? null

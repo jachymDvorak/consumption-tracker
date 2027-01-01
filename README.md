@@ -39,6 +39,11 @@ Do this once for real data, and once more with a second sheet for testing. Each 
 After changing `Code.gs`, use **Deploy > Manage deployments > Edit > New version**. That keeps
 the address.
 
+## Several at once
+
+The three dots on a card open all presets. Pick how many first, then the preset. Each one
+becomes its own row, and **Undo** takes back all of them.
+
 ## Daily habits
 
 Stretching and supplements are done once a day or not at all. Tap the circle to mark today,
@@ -61,7 +66,7 @@ key leaks, run `changeKey` in the script editor and enter the new one in the app
 ## The sheet
 
 - **Entries:** one row per entry. Water is in ml, caffeine and nicotine in mg, sugar and
-  saturated fat in g, alcohol in g of pure alcohol (10 g is one unit). `day` ends at 04:00.
+  saturated fat in g, alcohol in g of pure alcohol (10 g is one unit). `day` ends at 05:00.
 - **Settings:** limits and presets. Edit or add rows there and the app picks them up at the
   next sync. The first preset of a tracker is its one-tap default.
 
@@ -74,7 +79,7 @@ saturated fat they count as zero only if something else was logged that day.
 | File | What it does |
 |---|---|
 | `src/trackers.ts` | Trackers, default presets and limits |
-| `src/stats.ts`, `src/day.ts` | Totals, averages, zero days, the 04:00 day |
+| `src/stats.ts`, `src/day.ts` | Totals, averages, zero days, the 05:00 day |
 | `src/habits.ts` | Stretching and supplements |
 | `src/store.ts`, `src/sync.ts` | Storage on the phone and the queue to the sheet |
 | `src/main.ts`, `src/charts.ts` | Screens |

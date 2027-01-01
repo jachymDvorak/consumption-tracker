@@ -1,13 +1,15 @@
-// A day runs from 04:00 to 04:00, so a beer at 01:00 belongs to the evening before.
+// A day runs from 05:00 to 05:00, so a beer at 01:00 belongs to the evening before.
 // Days are whole numbers (days since 1970-01-01), which keeps arithmetic free of time zones.
 
 export const DAY = 864e5
-const START = 4
+const START = 5
 
 export const dayOf = (ts: number) => {
   const d = new Date(ts)
   return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() - (d.getHours() < START ? 1 : 0)) / DAY)
 }
+/** Between midnight and 05:00, when today still means the evening before. */
+export const isLate = (ts = Date.now()) => new Date(ts).getHours() < START
 export const today = () => dayOf(Date.now())
 export const isoDay = (n: number) => new Date(n * DAY).toISOString().slice(0, 10)
 export const parseDay = (s: string) => Math.round(Date.parse(s.slice(0, 10)) / DAY)

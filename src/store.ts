@@ -1,5 +1,20 @@
+import { dayOf } from './day'
 import type { Habit } from './habits'
 import type { Key } from './trackers'
+
+/** The day used to end at 04:00. Moves entries logged live between 04:00 and 05:00 to the evening
+ *  before. Entries that were backdated or edited keep the day that was chosen for them. */
+export function endDayAtFive(entries: Iterable<Entry>): Entry[] {
+  const moved: Entry[] = []
+  for (const e of entries) {
+    if (e.deleted || new Date(e.ts).getHours() !== 4 || e.day !== dayOf(e.ts) + 1 || Math.abs(e.updated - e.ts) > 5000) continue
+    e.day--
+    e.updated++
+    e.dirty = true
+    moved.push(e)
+  }
+  return moved
+}
 
 export type Entry = {
   id: string
